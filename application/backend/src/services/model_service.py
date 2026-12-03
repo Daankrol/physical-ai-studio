@@ -9,6 +9,7 @@ from exceptions import ResourceNotFoundError, ResourceType
 from repositories import ModelRepository, SnapshotRepository
 from schemas.job import TrainJob
 from schemas.model import BackendExportDetail, Model, TrainingSummary
+from services.dataset_evaluation_service import delete_model_evaluations
 
 
 class ModelService:
@@ -41,6 +42,7 @@ class ModelService:
 
         model_path = Path(model.path).expanduser()
         shutil.rmtree(model_path)
+        delete_model_evaluations(model.id)
 
     async def get_project_models(self, project_id: UUID) -> list[Model]:
         return await self.repo.get_project_models(project_id)

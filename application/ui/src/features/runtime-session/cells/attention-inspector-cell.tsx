@@ -18,8 +18,13 @@ import {
 } from '@geti-ui/ui';
 import { GridSmall, Pin } from '@geti-ui/ui/icons';
 
-import { SchemaHeadThumbnail, SchemaVisionMapOptions } from '../../../api/openapi-spec';
-import { ColormapName, paintHeatmap } from '../attention-colormap';
+import {
+    SchemaAttentionSnapshot,
+    SchemaHeadThumbnail,
+    SchemaIntrospectionCapabilities,
+    SchemaVisionMapOptions,
+} from '../../../api/openapi-spec';
+import { ColormapName, OverlayPrefs, paintHeatmap } from '../attention-colormap';
 import { ERROR_TOAST, useRuntimeSession } from '../runtime-session-provider';
 
 import classes from './attention-inspector-cell.module.css';
@@ -127,18 +132,31 @@ const ThumbnailCanvas = ({
     );
 };
 
-export const AttentionInspectorCell = () => {
-    const { state, attention, overlayPrefs, updateOverlayPrefs, send } = useRuntimeSession();
-    const model = state?.model;
-    const caps = model?.introspection;
-    const options = model?.vision_maps ?? null;
+export interface AttentionInspectorPanelProps {
+    caps: SchemaIntrospectionCapabilities | undefined;
+    options: SchemaVisionMapOptions | null;
+    snapshot: SchemaAttentionSnapshot | null;
+    overlayPrefs: OverlayPrefs;
+    updateOverlayPrefs: (patch: Partial<OverlayPrefs>) => void;
+    onChangeOptions: (next: SchemaVisionMapOptions) => void;
+    liveEditBlocked?: boolean;
+    history?: HistoryPoint[];
+    emptyText?: string;
+    waitingText?: string;
+}
 
-    const snapshot = useSyncExternalStore(
-        (onChange) => attention.subscribe(onChange),
-        () => attention.value
-    );
-
-    const [history, setHistory] = useState<HistoryPoint[]>([]);
+export const AttentionInspectorPanel = ({
+    caps,
+    options,
+    snapshot,
+    overlayPrefs,
+    updateOverlayPrefs,
+    onChangeOptions,
+    liveEditBlocked = false,
+    history = [],
+    emptyText = 'Enable Inspect attention in the Inference sidebar to stream live maps.',
+    waitingText = 'Waiting for next predicted chunk…',
+}: AttentionInspectorPanelProps) => {
     const [galleryCamera, setGalleryCamera] = useState<string | null>(null);
     const [draftLayers, setDraftLayers] = useState<{ start: number; end: number } | null>(null);
     const optLayerStart = options?.layers?.[0];
@@ -147,31 +165,6 @@ export const AttentionInspectorCell = () => {
     useEffect(() => {
         setDraftLayers(null);
     }, [optLayerStart, optLayerEnd]);
-
-    useEffect(() => {
-        const shares = snapshot?.modality_shares;
-        if (!shares || Object.keys(shares).length === 0) return;
-        const vision = Object.entries(shares)
-            .filter(([k]) => k.startsWith('camera:'))
-            .reduce((acc, [, v]) => acc + v, 0);
-        const stateShare = shares.state ?? 0;
-        const promptShare = (shares.prompt ?? 0) + (shares.task ?? 0);
-        setHistory((prev) => [...prev.slice(-(MAX_HISTORY - 1)), { vision, state: stateShare, prompt: promptShare }]);
-    }, [snapshot]);
-
-    const hasOptions = options !== null;
-    useEffect(() => {
-        // Clear timeline when model changes or overlays turn off.
-        setHistory([]);
-    }, [model?.model_id, hasOptions]);
-
-    const applyOptions = (next: SchemaVisionMapOptions) => {
-        void send({ command: 'set_vision_maps', vision_maps: next }).then((ack) => {
-            if (!ack.ok) {
-                toast.negative(ack.error?.message ?? 'Could not update attention inspector.', ERROR_TOAST);
-            }
-        });
-    };
 
     const entries = useMemo(() => {
         const shares = snapshot?.modality_shares ?? {};
@@ -187,7 +180,7 @@ export const AttentionInspectorCell = () => {
     }, [snapshot?.modality_shares]);
 
     const sources = caps?.sources ?? [];
-    if (!model || !caps || sources.length === 0) {
+    if (!caps || sources.length === 0) {
         return (
             <Flex alignItems='center' justifyContent='center' height='100%'>
                 <Text>Load a supported model to inspect attention.</Text>
@@ -198,7 +191,7 @@ export const AttentionInspectorCell = () => {
     if (options === null) {
         return (
             <Flex alignItems='center' justifyContent='center' height='100%'>
-                <Text>Enable Inspect attention in the Inference sidebar to stream live maps.</Text>
+                <Text>{emptyText}</Text>
             </Flex>
         );
     }
@@ -207,8 +200,6 @@ export const AttentionInspectorCell = () => {
     const maxHead = Math.max(0, caps.num_heads - 1);
     const [firstLayer, lastLayer] = options.layers ?? caps.default_layers ?? [0, maxLayer];
     const headMode = typeof options.head === 'number' ? 'one' : options.head;
-    const isRunning = state?.control?.type === 'model';
-    const liveEditBlocked = isRunning && !caps.supports_live_toggle;
     const selectedHeads = snapshot?.selected_heads ?? {};
     const firstSelected = Object.entries(selectedHeads)[0];
     const galleryCameras = Object.keys(snapshot?.head_gallery ?? {});
@@ -227,7 +218,7 @@ export const AttentionInspectorCell = () => {
                         <Flex alignItems='center' gap='size-50'>
                             <Checkbox
                                 isSelected={Boolean(options.include_self)}
-                                onChange={(include_self) => applyOptions({ ...options, include_self })}
+                                onChange={(include_self) => onChangeOptions({ ...options, include_self })}
                             >
                                 Include self
                             </Checkbox>
@@ -268,7 +259,7 @@ export const AttentionInspectorCell = () => {
                             <MiniTimeline history={history} />
                         </>
                     ) : (
-                        <Text>Waiting for next predicted chunk…</Text>
+                        <Text>{waitingText}</Text>
                     )}
                 </div>
             )}
@@ -317,7 +308,7 @@ export const AttentionInspectorCell = () => {
                                 isQuiet
                                 aria-label='Pin auto-selected head'
                                 onPress={() =>
-                                    applyOptions({
+                                    onChangeOptions({
                                         ...options,
                                         layers: [firstSelected[1].layer, firstSelected[1].layer],
                                         head: firstSelected[1].head,
@@ -338,7 +329,7 @@ export const AttentionInspectorCell = () => {
                             isDisabled={liveEditBlocked}
                             onSelectionChange={(key) => {
                                 if (key === 'attention' || key === 'activation') {
-                                    applyOptions({ ...options, source: key });
+                                    onChangeOptions({ ...options, source: key });
                                 }
                             }}
                             contextualHelp={
@@ -365,8 +356,8 @@ export const AttentionInspectorCell = () => {
                             label='Head mode'
                             selectedKey={headMode}
                             onSelectionChange={(key) => {
-                                if (key === 'auto' || key === 'mean') applyOptions({ ...options, head: key });
-                                else if (key === 'one') applyOptions({ ...options, head: 0 });
+                                if (key === 'auto' || key === 'mean') onChangeOptions({ ...options, head: key });
+                                else if (key === 'one') onChangeOptions({ ...options, head: 0 });
                             }}
                             contextualHelp={
                                 <ContextualHelp variant='info'>
@@ -396,7 +387,7 @@ export const AttentionInspectorCell = () => {
                             step={1}
                             width='size-1200'
                             onChange={(head) => {
-                                if (Number.isInteger(head)) applyOptions({ ...options, head });
+                                if (Number.isInteger(head)) onChangeOptions({ ...options, head });
                             }}
                         />
                     )}
@@ -431,7 +422,7 @@ export const AttentionInspectorCell = () => {
                         onChangeEnd={({ start, end }) => {
                             setDraftLayers(null);
                             if (start !== firstLayer || end !== lastLayer) {
-                                applyOptions({ ...options, layers: [start, end] });
+                                onChangeOptions({ ...options, layers: [start, end] });
                             }
                         }}
                         width='100%'
@@ -453,7 +444,7 @@ export const AttentionInspectorCell = () => {
                     <Flex alignItems='center' justifyContent='space-between' gap='size-100'>
                         <ActionButton
                             onPress={() =>
-                                applyOptions({ ...options, include_head_gallery: !options.include_head_gallery })
+                                onChangeOptions({ ...options, include_head_gallery: !options.include_head_gallery })
                             }
                         >
                             <GridSmall />
@@ -487,7 +478,7 @@ export const AttentionInspectorCell = () => {
                                     lastLayer === thumb.layer
                                 }
                                 onSelect={() =>
-                                    applyOptions({
+                                    onChangeOptions({
                                         ...options,
                                         layers: [thumb.layer, thumb.layer],
                                         head: thumb.head,
@@ -499,5 +490,60 @@ export const AttentionInspectorCell = () => {
                 )}
             </div>
         </div>
+    );
+};
+
+export const AttentionInspectorCell = () => {
+    const { state, attention, overlayPrefs, updateOverlayPrefs, send } = useRuntimeSession();
+    const model = state?.model;
+    const caps = model?.introspection;
+    const options = model?.vision_maps ?? null;
+
+    const snapshot = useSyncExternalStore(
+        (onChange) => attention.subscribe(onChange),
+        () => attention.value
+    );
+
+    const [history, setHistory] = useState<HistoryPoint[]>([]);
+
+    useEffect(() => {
+        const shares = snapshot?.modality_shares;
+        if (!shares || Object.keys(shares).length === 0) return;
+        const vision = Object.entries(shares)
+            .filter(([k]) => k.startsWith('camera:'))
+            .reduce((acc, [, v]) => acc + v, 0);
+        const stateShare = shares.state ?? 0;
+        const promptShare = (shares.prompt ?? 0) + (shares.task ?? 0);
+        setHistory((prev) => [...prev.slice(-(MAX_HISTORY - 1)), { vision, state: stateShare, prompt: promptShare }]);
+    }, [snapshot]);
+
+    const hasOptions = options !== null;
+    useEffect(() => {
+        // Clear timeline when model changes or overlays turn off.
+        setHistory([]);
+    }, [model?.model_id, hasOptions]);
+
+    const applyOptions = (next: SchemaVisionMapOptions) => {
+        void send({ command: 'set_vision_maps', vision_maps: next }).then((ack) => {
+            if (!ack.ok) {
+                toast.negative(ack.error?.message ?? 'Could not update attention inspector.', ERROR_TOAST);
+            }
+        });
+    };
+
+    const isRunning = state?.control?.type === 'model';
+    const liveEditBlocked = isRunning && !caps?.supports_live_toggle;
+
+    return (
+        <AttentionInspectorPanel
+            caps={model ? caps : undefined}
+            options={options}
+            snapshot={snapshot ?? null}
+            overlayPrefs={overlayPrefs}
+            updateOverlayPrefs={updateOverlayPrefs}
+            onChangeOptions={applyOptions}
+            liveEditBlocked={liveEditBlocked}
+            history={history}
+        />
     );
 };
