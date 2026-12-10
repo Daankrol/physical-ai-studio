@@ -1,0 +1,79 @@
+filters:
+  and:
+    - file.inFolder("Research/Robot Navigation/Models")
+    - file.ext == "md"
+formulas:
+  link: 'if(paper, link(paper, "paper"), if(project, link(project, "site"), ""))'
+properties:
+  category:
+    displayName: Category
+  org:
+    displayName: Org
+  released:
+    displayName: Released
+  weights:
+    displayName: Weights
+  params:
+    displayName: Size
+  r2r_ce_sr:
+    displayName: R2R-CE SR
+  rxr_ce_sr:
+    displayName: RxR-CE SR
+  hm3d_objnav_sr:
+    displayName: HM3D ObjNav SR
+  formula.link:
+    displayName: Link
+views:
+  - type: table
+    name: All models
+    groupBy:
+      property: category
+      direction: ASC
+    order:
+      - file.name
+      - org
+      - released
+      - params
+      - weights
+      - r2r_ce_sr
+      - rxr_ce_sr
+      - hm3d_objnav_sr
+      - formula.link
+  - type: table
+    name: VLN leaderboard
+    filters:
+      and:
+        - '!rxr_ce_sr.isEmpty()'
+    order:
+      - file.name
+      - rxr_ce_sr
+      - r2r_ce_sr
+      - params
+      - weights
+      - org
+  - type: table
+    name: By weights
+    groupBy:
+      property: weights
+      direction: ASC
+    order:
+      - file.name
+      - category
+      - org
+      - params
+      - released
+  - type: table
+    name: Mobile manipulation
+    filters:
+      or:
+        - 'category == "vla"'
+        - 'category == "mm-harness"'
+        - 'category == "modular-zero-shot"'
+        - 'category == "embodied-reasoning"'
+    order:
+      - file.name
+      - category
+      - org
+      - weights
+      - tasks
+      - formula.link
